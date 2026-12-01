@@ -1,0 +1,33 @@
+# TCL G05: never switch these off. cleanup.ps1 refuses any line in disable.txt that is listed here.
+# Starts from dumbtv's data/androidtv/never-disable.txt and adds what the G05 needs.
+
+# Google TV home. On a G05 switching it off does not survive a restart, and switching it off
+# without setupwraith can crash-loop system_server. mydumbtv covers it with the Guard instead.
+com.google.android.apps.tv.launcherx
+com.google.android.tungsten.setupwraith
+com.google.android.tvlauncher
+
+# settings and system
+com.android.tv.settings
+com.android.settings
+com.android.systemui
+com.android.packageinstaller
+com.android.permissioncontroller
+com.google.android.gms
+com.android.vending
+com.google.android.webview
+
+# TV hardware, inputs and remote
+com.android.tv
+com.tcl.tv                                  # Live TV and inputs
+com.tcl.tvinput
+com.tcl.suspension                          # input path on TCL builds
+com.tcl.system.server
+com.tcl.settings
+com.tcl.providers.config
+com.tcl.autopair                            # remote pairing
+com.tcl.tcl_bt_rcu_service                  # Bluetooth remote
+com.tcl.globalkeyoverlay
+com.tcl.ttvs                                # TCL system updates
+com.google.android.tv.remote.service
+com.google.android.apps.mediashell          # Chromecast

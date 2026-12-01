@@ -1,0 +1,39 @@
+# TCL Smart TV Pro G05 (Google TV, Android 11, build AR2101)
+# Packages cleanup.ps1 switches off with `pm disable-user --user 0`. Nothing is uninstalled,
+# and `pm enable` (or restore.ps1) brings each one back.
+#
+# Every line was switched off on one real G05 and the TV kept working across restarts:
+# settings, HDMI inputs, Live TV, the remote, Chromecast, AirPlay, Netflix, Disney+ and YouTube.
+# Check each line against your own TV before you run it. A package missing from your TV is skipped.
+
+# --- ads, tracking and promo surfaces ---
+com.google.android.feedback                 # Google crash and feedback upload
+com.google.android.partnersetup             # OEM partner attribution
+com.tcl.partnercustomizer                   # TCL promo rows on the Google TV home
+com.tcl.esticker                            # shop-demo stickers
+com.tcl.messagebox                          # TCL promo messages
+com.tcl.useragreement                       # TCL terms and data-consent tracker
+com.tcl.tv.tclhome_passive                  # TCL passive home content
+com.google.android.apps.tv.dreamx           # ambient screensaver with promo art (screensaver is set to the plain one first)
+com.tcl.guard                               # TCL "memory cleaner"; also holds diagnosis and usage-report services
+com.tcl.MultiScreenInteraction_TV           # TCL T-Cast phone app (Chromecast is separate and stays)
+
+# --- microphone and voice ---
+com.google.android.katniss                  # Google Assistant and "Hey Google" listening. The remote's mic button stops working.
+com.google.android.tv.assistant             # Assistant UI
+com.tcl.micmanager                          # TCL mic manager
+
+# --- unused features ---
+com.android.printspooler                    # printing
+com.google.android.onetimeinitializer       # first-setup helper, already done
+com.google.android.tts                      # text-to-speech, only needed for spoken menus
+com.google.android.play.games               # Play Games
+com.google.android.videos                   # Google TV movies and shows store
+com.google.android.youtube.tvmusic          # YouTube Music
+com.tcl.browser                             # TCL browser
+
+# --- streaming apps: a household choice, so commented out. Uncomment the ones you never watch. ---
+# com.amazon.amazonvideo.livingroom         # Prime Video (preinstalled, runs in the background)
+# com.wbd.stream                            # Max
+# com.iqiyi.i18n.tv                         # iQIYI
+# com.apple.atve.androidtv.appletv          # Apple TV
