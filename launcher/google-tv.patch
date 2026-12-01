@@ -1,0 +1,329 @@
+diff --git a/launcher/src/tv/dumbtv/home/Catalog.java b/launcher/src/tv/dumbtv/home/Catalog.java
+index bb3e1fe..10547d1 100644
+--- a/launcher/src/tv/dumbtv/home/Catalog.java
++++ b/launcher/src/tv/dumbtv/home/Catalog.java
+@@ -24,6 +24,8 @@ import java.util.Map;
+ final class Catalog {
+     static final String APPS = "apps", ALL_APPS = "allapps", INPUTS = "inputs";
+     static final String LIVE_TV = "com.amazon.tv.livetv";
++    /** Live TV players to try for the tuner tile: Amazon's, then TCL's (Google TV sets). */
++    private static final String[] LIVE_TV_APPS = {LIVE_TV, "com.tcl.tv"};
+     private static final String CHANNEL = "vnd.android.cursor.item/channel";
+ 
+     private Catalog() {}
+@@ -138,12 +140,15 @@ final class Catalog {
+      * when there is none, without the permissions its tune and guide actions need (#199).
+      */
+     private static Item liveTv(Context c, String tunerId) {
+-        Intent view = new Intent(Intent.ACTION_VIEW)
+-                .setDataAndType(TvContract.buildChannelUri(Integer.MAX_VALUE), CHANNEL)
+-                .setPackage(LIVE_TV);
+         PackageManager pm = c.getPackageManager();
+-        ResolveInfo app = pm.resolveActivity(view, 0);
+-        return app == null ? null : new Item(tunerId, app.loadLabel(pm), view);
++        for (String pkg : LIVE_TV_APPS) {
++            Intent view = new Intent(Intent.ACTION_VIEW)
++                    .setDataAndType(TvContract.buildChannelUri(Integer.MAX_VALUE), CHANNEL)
++                    .setPackage(pkg);
++            ResolveInfo app = pm.resolveActivity(view, 0);
++            if (app != null) return new Item(tunerId, app.loadLabel(pm), view);
++        }
++        return null;
+     }
+ 
+     static boolean isLiveTv(Item it) {
+diff --git a/launcher/src/tv/dumbtv/home/Glide.java b/launcher/src/tv/dumbtv/home/Glide.java
+new file mode 100644
+index 0000000..fcc6913
+--- /dev/null
++++ b/launcher/src/tv/dumbtv/home/Glide.java
+@@ -0,0 +1,66 @@
++package tv.dumbtv.home;
++
++import android.os.SystemClock;
++import android.view.View;
++
++/**
++ * Eases a scroll container to a new position instead of jumping there: fast at first, settling
++ * gently, like a flick. It runs on its own clock, so it keeps the same pace whatever the system
++ * animation scale is (an animator scale of 0.3 would otherwise make it nearly a jump again).
++ * A new target while it is moving carries on from where the view is, so held presses chain.
++ */
++final class Glide implements Runnable {
++    static final long MS = 260;
++
++    private final View view;
++    private final boolean vertical;
++    private int from, to;
++    private long start;
++    private boolean running;
++
++    Glide(View view, boolean vertical) {
++        this.view = view;
++        this.vertical = vertical;
++    }
++
++    /** Glides to {@code target} from wherever the view is now. */
++    void to(int target) {
++        from = position();
++        to = target;
++        if (from == to) {
++            stop();
++            return;
++        }
++        start = SystemClock.uptimeMillis();
++        if (!running) {
++            running = true;
++            view.postOnAnimation(this);
++        }
++    }
++
++    void stop() {
++        running = false;
++        view.removeCallbacks(this);
++    }
++
++    private int position() {
++        return vertical ? view.getScrollY() : view.getScrollX();
++    }
++
++    /** Cubic ease-out over {@link #MS}: {@code t} in [0, 1] to the fraction of the way. */
++    static float ease(float t) {
++        float rest = 1f - t;
++        return 1f - rest * rest * rest;
++    }
++
++    @Override
++    public void run() {
++        if (!running) return;
++        float t = Math.min(1f, (SystemClock.uptimeMillis() - start) / (float) MS);
++        int at = Math.round(from + (to - from) * ease(t));
++        if (vertical) view.scrollTo(view.getScrollX(), at);
++        else view.scrollTo(at, view.getScrollY());
++        if (t < 1f) view.postOnAnimation(this);
++        else running = false;
++    }
++}
+diff --git a/launcher/src/tv/dumbtv/home/Guard.java b/launcher/src/tv/dumbtv/home/Guard.java
+index 96f6e05..3a9bcad 100644
+--- a/launcher/src/tv/dumbtv/home/Guard.java
++++ b/launcher/src/tv/dumbtv/home/Guard.java
+@@ -49,8 +49,27 @@ import android.view.accessibility.AccessibilityEvent;
+ public final class Guard extends AccessibilityService {
+     static final String AMAZON = "com.amazon.tv.launcher";
+     private static final String AMAZON_HOME = "com.amazon.tv.launcher.ui.HomeActivity_vNext";
++    /**
++     * Google TV's home (launcherx). Disabling it is not an option on some sets (a TCL G05 drops
++     * the disable on reboot, and disabling it alone can crash-loop system_server), so it is
++     * watched and covered the same way as Amazon's.
++     */
++    static final String GOOGLE = "com.google.android.apps.tv.launcherx";
++    private static final String GOOGLE_HOME = "com.google.android.apps.tv.launcherx.home.HomeActivity";
++
++    /** True for the stock home screen this service replaces, Amazon's or Google TV's. */
++    static boolean isStock(CharSequence pkg) {
++        return pkg != null && (AMAZON.contentEquals(pkg) || GOOGLE.contentEquals(pkg));
++    }
++
++    private static boolean isStockHome(CharSequence cls) {
++        return cls != null && (AMAZON_HOME.contentEquals(cls) || GOOGLE_HOME.contentEquals(cls));
++    }
+     private static final long COVER_MAX_MS = 1500;
+     private static final long LAUNCH_FALLBACK_MS = 150;
++    /** How soon after boot a freshly bound service may assume the stock home is on screen. */
++    private static final long BOOT_TAKEOVER_MS = 3 * 60 * 1000;
++    private static final long[] BOOT_RETRY_MS = {500, 3000, 8000, 15000, 30000, 45000, 60000, 90000};
+     private static final long SHOWN_DELAY_MS = Build.VERSION.SDK_INT >= 34 ? 300 : 0;
+ 
+     private static volatile boolean paused;
+@@ -117,13 +136,16 @@ public final class Guard extends AccessibilityService {
+ 
+     static void amazon(Context c) {
+         pause();
+-        Intent i = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+-                .setPackage(AMAZON).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+-        try {
+-            c.startActivity(i);
+-        } catch (ActivityNotFoundException e) {
+-            paused = false;
++        for (String pkg : new String[] {AMAZON, GOOGLE}) {
++            Intent i = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
++                    .setPackage(pkg).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
++            try {
++                c.startActivity(i);
++                return;
++            } catch (ActivityNotFoundException ignored) {
++            }
+         }
++        paused = false;
+     }
+ 
+     @Override
+@@ -143,11 +165,44 @@ public final class Guard extends AccessibilityService {
+         cover = view;
+         registerReceiver(screenOn, new IntentFilter(Intent.ACTION_SCREEN_ON));
+         Filter.watch(this);
++        // Google TV draws its home before accessibility services are bound after a boot, so no
++        // window event ever reports it and HOME on it sends none either. Take over once, early.
++        if (SystemClock.elapsedRealtime() < BOOT_TAKEOVER_MS && !Home.inFront && !paused) {
++            bootPending = true;
++            // A busy boot can draw the cover too late for the first start to count as visible
++            // (Android 11 aborts it as a background start), so try again a few times. Only an app
++            // the owner opens stops it: vendor overlays that come and go during boot do not.
++            for (long at : BOOT_RETRY_MS) handler.postDelayed(bootTakeover, at);
++        }
++    }
++
++    /** True from a boot-time bind until dumbtv home is up or the owner opens an app. */
++    private boolean bootPending;
++
++    private final Runnable bootTakeover = () -> {
++        if (running != this || paused || !bootPending) return;
++        if (Home.inFront) {
++            bootPending = false;
++            return;
++        }
++        log("boot takeover");
++        onAmazonHome = true;
++        launchWhenCovered();
++    };
++
++    /** An app with its own launcher entry: something the owner opened, not a vendor overlay. */
++    private boolean isApp(CharSequence pkg) {
++        try {
++            return getPackageManager().getLeanbackLaunchIntentForPackage(pkg.toString()) != null;
++        } catch (RuntimeException e) {
++            return false;
++        }
+     }
+ 
+     @Override
+     public void onDestroy() {
+         cancelRetry();
++        handler.removeCallbacks(bootTakeover);
+         handler.removeCallbacks(uncover);
+         handler.removeCallbacks(launch);
+         try {
+@@ -165,7 +220,10 @@ public final class Guard extends AccessibilityService {
+         CharSequence pkg = e.getPackageName(), cls = e.getClassName();
+         if (pkg == null) return;
+         log("window " + pkg + "/" + cls);
+-        if (!AMAZON.contentEquals(pkg)) {
++        if (bootPending && !isStock(pkg) && !getPackageName().contentEquals(pkg) && isApp(pkg)) {
++            bootPending = false;
++        }
++        if (!isStock(pkg)) {
+             if ("com.android.systemui".contentEquals(pkg) || "android".contentEquals(pkg)) return;
+             boolean own = getPackageName().contentEquals(pkg);
+             if (own && !OwnWindow.showsWhatIsInFront(cls, View.class.getName(),
+@@ -176,7 +234,7 @@ public final class Guard extends AccessibilityService {
+             if (!own) arrived(this);
+             return;
+         }
+-        onAmazonHome = cls != null && AMAZON_HOME.contentEquals(cls);
++        onAmazonHome = isStockHome(cls);
+         if (paused || !onAmazonHome) {
+             cancelRetry();
+             return;
+diff --git a/launcher/src/tv/dumbtv/home/Hero.java b/launcher/src/tv/dumbtv/home/Hero.java
+index 35f30e5..27f5de7 100644
+--- a/launcher/src/tv/dumbtv/home/Hero.java
++++ b/launcher/src/tv/dumbtv/home/Hero.java
+@@ -170,7 +170,7 @@ final class Hero extends FrameLayout {
+         if (entries.isEmpty()) return;
+         Library.Entry e = entries.get(index);
+         // As for the tile: the Guard would cover Amazon's home again the moment it opened (#215).
+-        if (Guard.AMAZON.equals(e.pkg)) Guard.pause();
++        if (Guard.isStock(e.pkg)) Guard.pause();
+         Library.open(getContext(), e);
+     }
+ 
+diff --git a/launcher/src/tv/dumbtv/home/Home.java b/launcher/src/tv/dumbtv/home/Home.java
+index 357fbef..2b1d926 100644
+--- a/launcher/src/tv/dumbtv/home/Home.java
++++ b/launcher/src/tv/dumbtv/home/Home.java
+@@ -174,14 +174,31 @@ public final class Home extends Activity {
+             strip.setClipToPadding(false);
+             strip.setPadding(bleed, dp(12), bleed, dp(8));
+             scroll = new HorizontalScrollView(Home.this) {
+-                /** Keeps the focused tile centered, except near either end of the row. */
++                private final Glide glide = new Glide(this, false);
++                private boolean focusMove;
++
++                /** Keeps the focused tile centered, except near either end of the row; glides there. */
+                 @Override
+                 protected int computeScrollDeltaToGetChildRectOnScreen(Rect r) {
+                     if (getChildCount() == 0) return 0;
+                     int range = Math.max(0, getChildAt(0).getWidth() - (getWidth() - getPaddingLeft() - getPaddingRight()));
+                     int target = Math.max(0, Math.min(range, r.centerX() - getWidth() / 2));
++                    if (focusMove && target != getScrollX()) {
++                        glide.to(target);
++                        return 0;
++                    }
+                     return target - getScrollX();
+                 }
++
++                @Override
++                public void requestChildFocus(View child, View focused) {
++                    focusMove = true;
++                    try {
++                        super.requestChildFocus(child, focused);
++                    } finally {
++                        focusMove = false;
++                    }
++                }
+             };
+             scroll.setFocusable(false);
+             scroll.setHorizontalScrollBarEnabled(false);
+@@ -624,10 +641,31 @@ public final class Home extends Activity {
+         root.addView(tint, new FrameLayout.LayoutParams(MATCH, MATCH));
+ 
+         ScrollView scroll = new ScrollView(this) {
+-            /** Scrolls in whole rows: the focused row shows complete, and a row starts at the top edge. */
++            private final Glide glide = new Glide(this, true);
++            private boolean focusMove;
++
++            /**
++             * Scrolls in whole rows: the focused row shows complete, and a row starts at the top
++             * edge. A move of the focus glides there; layout changes still go straight there.
++             */
+             @Override
+             protected int computeScrollDeltaToGetChildRectOnScreen(Rect r) {
+-                return rowTarget(this, r) - getScrollY();
++                int delta = rowTarget(this, r) - getScrollY();
++                if (focusMove && delta != 0) {
++                    glide.to(getScrollY() + delta);
++                    return 0;
++                }
++                return delta;
++            }
++
++            @Override
++            public void requestChildFocus(View child, View focused) {
++                focusMove = true;
++                try {
++                    super.requestChildFocus(child, focused);
++                } finally {
++                    focusMove = false;
++                }
+             }
+ 
+             @Override
+@@ -1392,7 +1430,7 @@ public final class Home extends Activity {
+                 .setTitle(R.string.settings)
+                 .setItems(labels, (d, which) -> {
+                     Item s = sections.get(which);
+-                    if (Guard.AMAZON.equals(s.id)) Guard.pause();
++                    if (Guard.isStock(s.id)) Guard.pause();
+                     launch(new Intent(s.intent), null);
+                 })
+                 .show();
+@@ -1429,7 +1467,7 @@ public final class Home extends Activity {
+     }
+ 
+     private void launch(Intent i, String pkg) {
+-        if (Guard.AMAZON.equals(pkg)) Guard.pause();
++        if (Guard.isStock(pkg)) Guard.pause();
+         try {
+             // No transition: on a warm start of an app with a trampoline activity, such as
+             // Prime Video, the animation showed home again between the two (#169).
