@@ -1,0 +1,16 @@
+# TV snapshots hold private data: serial number, Wi-Fi name, account details.
+snapshots/
+
+# Log of every command sent to your TV.
+changes.log
+
+# Signing keys and their passwords.
+*.keystore
+*.jks
+keys/
+keypass*
+
+# Build output and the upstream checkout launcher/build.sh makes.
+launcher/work/
+launcher/out/
+*.apk
