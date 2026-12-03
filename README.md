@@ -1,8 +1,7 @@
 # mydumbtv
 
 mydumbtv takes the ads, the tracking, the always-listening microphone and the cluttered home
-screen out of a TCL Google TV. It works over ADB, it doesn't need root, and every change it
-makes is logged so you can undo it.
+screen out of a TCL Google TV. It works over ADB, it doesn't need root.
 
 <p align="center">
   <img src="docs/screens/home.png" alt="mydumbtv home screen on a TCL G05: clock, pinned apps, all apps" width="880">
